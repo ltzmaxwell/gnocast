@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  indexer-and-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - name: Test & Build Indexer
+        run: |
+          cd indexer
+          go test -v -race ./...
+          go build ./cmd/gnocast-indexer
+      - name: Test & Build Judge Bot
+        run: |
+          cd judge-bot
+          go test -v -race ./...
+          go build ./cmd/gnocast-judge-bot
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+      - name: Typecheck & Build Web
+        run: |
+          cd web
+          npm ci
+          npm run typecheck
+          npm run build
