@@ -155,3 +155,26 @@ export interface WalletSession {
   kind: 'adena' | 'demo';
   chainId: string;
 }
+
+export interface AIReceipt {
+  market_id: string;
+  model_id: string;
+  model_hash: string;
+  exec_spec: string;
+  prompt_hash: string;
+  verdict: string;
+  yes_score: number;
+  no_score: number;
+  confidence_bps: number;
+  injection_detected: number;
+  trace_root: string;
+  logits_hash: string;
+  worker_pub: string;
+  sig_hex: string;
+  layer_hashes?: string[];
+  evidence_source: string;
+  evidence_text: string;
+  evidence_sha256: string;
+  fetched_at: number;
+  reverify_cmd: string;
+}

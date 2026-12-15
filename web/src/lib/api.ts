@@ -1,4 +1,5 @@
 import type {
+  AIReceipt,
   FPMMQuote,
   HealthResponse,
   LeaderboardEntry,
@@ -54,6 +55,9 @@ export const api = {
 
   leaderboard: (limit = 20) =>
     fetchJSON<{ entries: LeaderboardEntry[] }>(`/api/leaderboard?limit=${limit}`),
+
+  getReceipt: (marketId: string) =>
+    fetchJSON<AIReceipt>(`/api/receipts/${encodeURIComponent(marketId)}`),
 
   demoTrade: (payload: {
     market_id: string;

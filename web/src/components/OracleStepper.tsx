@@ -1,9 +1,22 @@
-import { useState } from 'react';
-import { CheckCircle2, Clock, ExternalLink, Gavel, ShieldAlert, Scale, Loader2 } from 'lucide-react';
-import type { MarketView, WalletSession } from '../lib/types';
+import { useEffect, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Cpu,
+  Download,
+  ExternalLink,
+  Gavel,
+  Loader2,
+  Scale,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
+import type { AIReceipt, MarketView, WalletSession } from '../lib/types';
 import { api } from '../lib/api';
 import { adenaTx } from '../lib/adena';
-import { formatCountdown, formatDateTime, formatGnot, gnowebOracleUrl, shortAddr } from '../lib/format';
+import { formatCountdown, formatDateTime, formatGnot, formatPct, gnowebOracleUrl, shortAddr } from '../lib/format';
 
 interface OracleStepperProps {
   market: MarketView;
@@ -20,6 +33,46 @@ export function OracleStepper({ market, wallet, onConnectWallet, onUpdated }: Or
   const [evidenceHash, setEvidenceHash] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [receipt, setReceipt] = useState<AIReceipt | null>(null);
+  const [copiedField, setCopiedField] = useState<string>('');
+
+  const isAionProposal = (oracle.evidence_hash || '').startsWith('aion:');
+
+  useEffect(() => {
+    if (!oracle.proposer) {
+      setReceipt(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getReceipt(market.id)
+      .then((r) => {
+        if (!cancelled) setReceipt(r);
+      })
+      .catch(() => {
+        if (!cancelled) setReceipt(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [market.id, oracle.proposer, oracle.evidence_hash]);
+
+  const copyText = (key: string, val: string) => {
+    navigator.clipboard?.writeText(val).catch(() => {});
+    setCopiedField(key);
+    setTimeout(() => setCopiedField(''), 1800);
+  };
+
+  const downloadReceipt = () => {
+    if (!receipt) return;
+    const blob = new Blob([JSON.stringify(receipt, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gnocast-aion-receipt-${receipt.market_id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const now = Math.floor(Date.now() / 1000);
   const tradingEnded = now >= market.close_time;
@@ -144,6 +197,109 @@ export function OracleStepper({ market, wallet, onConnectWallet, onUpdated }: Or
         ))}
       </div>
 
+      {/* Aion Verifiable AI Proposal Card (when backed by deterministic aion-judge-worker receipt) */}
+      {(receipt || isAionProposal) && oracle.proposer && (
+        <div className="rounded-xl border border-violet-500/40 bg-gradient-to-br from-violet-500/10 via-slate-900/80 to-sky-500/5 p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-violet-500/20 border border-violet-400/30 flex items-center justify-center">
+                <Cpu className="w-4 h-4 text-violet-300" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-white flex items-center gap-2">
+                  Aion Verifiable AI Proposal
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono">
+                    {receipt?.verdict || oracle.proposed_outcome}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-400 font-mono">
+                  {receipt ? `${receipt.model_id} · ${receipt.exec_spec}` : 'Deterministic Zero-GC Worker'}
+                </div>
+              </div>
+            </div>
+
+            {receipt && (
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
+                  <ShieldCheck className="w-3 h-3" />
+                  {receipt.injection_detected === 0 ? 'INJECTION CHECK: CLEAN' : 'INJECTION FLAGGED'}
+                </span>
+                <button
+                  onClick={downloadReceipt}
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-200 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" /> Receipt JSON
+                </button>
+              </div>
+            )}
+          </div>
+
+          {receipt && (
+            <>
+              {/* Logit Confidence Bar */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-[11px] font-mono">
+                  <span className="text-emerald-300">YES Logit Score: {formatPct(receipt.yes_score)}</span>
+                  <span className="text-slate-400">Confidence: {formatPct(receipt.confidence_bps)}</span>
+                  <span className="text-rose-300">NO Logit Score: {formatPct(receipt.no_score)}</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-rose-500/30 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 rounded-full"
+                    style={{ width: `${Math.max(2, Math.min(98, receipt.yes_score / 100))}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Frozen Evidence Snapshot */}
+              <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span className="font-semibold text-slate-300">Frozen Evidence Snapshot</span>
+                  <span className="font-mono text-slate-500">{receipt.evidence_sha256.slice(0, 24)}…</span>
+                </div>
+                <p className="text-slate-300 leading-relaxed">{receipt.evidence_text}</p>
+                <div className="text-[11px] text-sky-400 break-all">Source: {receipt.evidence_source}</div>
+              </div>
+
+              {/* Cryptographic Commitment Fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono">
+                <div className="rounded-lg bg-slate-950/70 border border-slate-800/80 px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-400 truncate">
+                    Trace Root: <span className="text-violet-300">{receipt.trace_root.slice(0, 18)}…</span>
+                  </span>
+                  <button
+                    onClick={() => copyText('trace', receipt.trace_root)}
+                    className="text-slate-400 hover:text-white cursor-pointer shrink-0"
+                    title="Copy 28-layer Merkle Trace Root"
+                  >
+                    {copiedField === 'trace' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className="rounded-lg bg-slate-950/70 border border-slate-800/80 px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-400 truncate">
+                    Model Hash: <span className="text-slate-200">{receipt.model_hash}</span>
+                  </span>
+                  <button
+                    onClick={() => copyText('cmd', receipt.reverify_cmd)}
+                    className="inline-flex items-center gap-1 text-violet-300 hover:text-violet-200 cursor-pointer shrink-0"
+                    title="Copy local deterministic re-verification command"
+                  >
+                    {copiedField === 'cmd' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedField === 'cmd' ? 'Copied' : 'Re-Verify CLI'}</span>
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Honest Trust Boundary Note */}
+          <div className="rounded-lg bg-violet-950/30 border border-violet-500/20 px-3 py-2 text-[11px] text-slate-300 leading-relaxed">
+            <span className="font-semibold text-violet-200">Skin-in-the-Game Guarantee:</span> This proposal is backed by the proposer&#39;s own{' '}
+            <span className="font-mono text-white">{formatGnot(oracle.bond_amount, 0)}</span> bond—never blind AI trust. Anyone can re-run the frozen snapshot locally to verify the 28-layer trace root, or dispute within the 24h challenge window to slash 80% of a faulty proposal&#39;s bond.
+          </div>
+        </div>
+      )}
+
       {/* Active Proposal Card */}
       {oracle.proposer && (
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-2 text-sm">
@@ -166,7 +322,9 @@ export function OracleStepper({ market, wallet, onConnectWallet, onUpdated }: Or
             <div>
               Evidence:{' '}
               <span className="text-sky-300 break-all">{oracle.evidence_url}</span>
-              {oracle.evidence_hash && <span className="font-mono text-slate-500 ml-2">({oracle.evidence_hash})</span>}
+              {oracle.evidence_hash && (
+                <span className="font-mono text-slate-500 ml-2 break-all">({oracle.evidence_hash})</span>
+              )}
             </div>
           </div>
         </div>
@@ -280,7 +438,7 @@ export function OracleStepper({ market, wallet, onConnectWallet, onUpdated }: Or
             type="text"
             value={evidenceHash}
             onChange={(e) => setEvidenceHash(e.target.value)}
-            placeholder="Optional evidence digest (e.g. sha256:...)"
+            placeholder="Optional evidence digest (e.g. sha256:... or aion:...)"
             className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono text-white focus:border-emerald-500 focus:outline-none"
           />
           {err && <p className="text-xs text-rose-400">{err}</p>}

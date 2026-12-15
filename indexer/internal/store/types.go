@@ -160,3 +160,28 @@ type StreamEvent struct {
 	Timestamp int64  `json:"timestamp"`
 	Payload   any    `json:"payload"`
 }
+
+// AIReceipt stores a reproducible, content-addressed verdict receipt emitted by
+// ltzmaxwell/aion's deterministic aion-judge-worker alongside the frozen evidence snapshot.
+type AIReceipt struct {
+	MarketID          string   `json:"market_id"`
+	ModelID           string   `json:"model_id"`
+	ModelHash         string   `json:"model_hash"`
+	ExecSpec          string   `json:"exec_spec"`
+	PromptHash        string   `json:"prompt_hash"`
+	Verdict           string   `json:"verdict"`
+	YesScore          int64    `json:"yes_score"`
+	NoScore           int64    `json:"no_score"`
+	ConfidenceBps     int64    `json:"confidence_bps"`
+	InjectionDetected int64    `json:"injection_detected"`
+	TraceRoot         string   `json:"trace_root"`
+	LogitsHash        string   `json:"logits_hash"`
+	WorkerPub         string   `json:"worker_pub"`
+	SigHex            string   `json:"sig_hex"`
+	LayerHashes       []string `json:"layer_hashes,omitempty"`
+	EvidenceSource    string   `json:"evidence_source"`
+	EvidenceText      string   `json:"evidence_text"`
+	EvidenceSHA256    string   `json:"evidence_sha256"`
+	FetchedAt         int64    `json:"fetched_at"`
+	ReverifyCmd       string   `json:"reverify_cmd"`
+}

@@ -1,0 +1,19 @@
+{
+  "mkt-000001": {
+    "kind": "http_json",
+    "url": "https://api.github.com/repos/gnolang/gno/releases/latest",
+    "json_fields": ["tag_name", "published_at", "name", "body"],
+    "note": "Official gnolang/gno latest GitHub release metadata"
+  },
+  "mkt-000002": {
+    "kind": "http_json",
+    "url": "https://api.coingecko.com/api/v3/simple/price?ids=gno-land&vs_currencies=usd",
+    "note": "CoinGecko GNOT spot price snapshot"
+  },
+  "mkt-000007": {
+    "kind": "inline",
+    "url": "https://gnoscan.io/packages?window=7d",
+    "inline_text": "gnoland-1 chain indexer summary: 347 new packages deployed (238 realms, 109 libraries) from 82 deployers in the 7 days preceding 2026-12-15 00:00 UTC.",
+    "note": "Frozen gnoland-1 indexer snapshot"
+  }
+}

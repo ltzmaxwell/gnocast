@@ -102,4 +102,26 @@ func TestAPIEndToEnd(t *testing.T) {
 	if rec.Code == http.StatusOK && !bytes.Contains(rec.Body.Bytes(), []byte("GnoCast")) {
 		t.Fatalf("expected GnoCast HTML from static dist")
 	}
+
+	// 7. Seeded AI Receipt retrieval + Bearer token protected upload
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest("GET", "/api/receipts/mkt-000007", nil))
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("Qwen3-0.6B-Instruct-Q8_0")) {
+		t.Fatalf("expected seeded AI receipt for mkt-000007, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	authedSrv := NewServerWithOptions(st, true, "", "secret-bot-token")
+	rcptBody := []byte(`{"model_id":"Qwen3-0.6B-Instruct-Q8_0","verdict":"YES","trace_root":"deadbeef1234"}`)
+	rec = httptest.NewRecorder()
+	authedSrv.ServeHTTP(rec, httptest.NewRequest("POST", "/api/receipts/mkt-000001", bytes.NewReader(rcptBody)))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", rec.Code)
+	}
+	req := httptest.NewRequest("POST", "/api/receipts/mkt-000001", bytes.NewReader(rcptBody))
+	req.Header.Set("Authorization", "Bearer secret-bot-token")
+	rec = httptest.NewRecorder()
+	authedSrv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 with valid token, got %d: %s", rec.Code, rec.Body.String())
+	}
 }

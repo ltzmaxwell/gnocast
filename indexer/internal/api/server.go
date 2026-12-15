@@ -15,22 +15,28 @@ import (
 )
 
 type Server struct {
-	store     *store.Store
-	demoMode  bool
-	staticDir string
-	mux       *http.ServeMux
+	store        *store.Store
+	demoMode     bool
+	staticDir    string
+	receiptToken string
+	mux          *http.ServeMux
 }
 
 func NewServer(st *store.Store, demoMode bool) *Server {
-	return NewServerWithStatic(st, demoMode, "")
+	return NewServerWithOptions(st, demoMode, "", "")
 }
 
 func NewServerWithStatic(st *store.Store, demoMode bool, staticDir string) *Server {
+	return NewServerWithOptions(st, demoMode, staticDir, "")
+}
+
+func NewServerWithOptions(st *store.Store, demoMode bool, staticDir, receiptToken string) *Server {
 	s := &Server{
-		store:     st,
-		demoMode:  demoMode,
-		staticDir: staticDir,
-		mux:       http.NewServeMux(),
+		store:        st,
+		demoMode:     demoMode,
+		staticDir:    staticDir,
+		receiptToken: receiptToken,
+		mux:          http.NewServeMux(),
 	}
 	s.routes()
 	return s
@@ -39,7 +45,7 @@ func NewServerWithStatic(st *store.Store, demoMode bool, staticDir string) *Serv
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -57,6 +63,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/leaderboard", s.handleLeaderboard)
 	s.mux.HandleFunc("GET /api/quote", s.handleQuote)
 	s.mux.HandleFunc("GET /api/stream", s.handleStream)
+	s.mux.HandleFunc("GET /api/receipts/{id}", s.handleGetReceipt)
+	s.mux.HandleFunc("POST /api/receipts/{id}", s.handleSaveReceipt)
 
 	if s.demoMode {
 		s.mux.HandleFunc("POST /api/demo/trade", s.handleDemoTrade)
@@ -159,6 +167,38 @@ func (s *Server) handleQuote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rcpt, ok := s.store.GetReceipt(id)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "receipt not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, rcpt)
+}
+
+func (s *Server) handleSaveReceipt(w http.ResponseWriter, r *http.Request) {
+	if s.receiptToken != "" {
+		want := "Bearer " + s.receiptToken
+		if r.Header.Get("Authorization") != want {
+			writeErr(w, http.StatusUnauthorized, "unauthorized receipt upload")
+			return
+		}
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 128*1024)
+	var rcpt store.AIReceipt
+	if err := json.NewDecoder(r.Body).Decode(&rcpt); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid receipt JSON")
+		return
+	}
+	rcpt.MarketID = r.PathValue("id")
+	if err := s.store.SaveReceipt(rcpt); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, rcpt)
 }
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {

@@ -25,6 +25,7 @@ type marketRecord struct {
 // Store maintains live indexed state backed by an atomic append-only JSONL WAL.
 type Store struct {
 	mu           sync.RWMutex
+	dataDir      string
 	walPath      string
 	mode         string
 	chainID      string
@@ -35,6 +36,7 @@ type Store struct {
 
 	markets    map[string]*marketRecord
 	marketIDs  []string
+	receipts   map[string]AIReceipt
 	allTrades  []TradeRecord
 	traderVol  map[string]int64
 	traderCnt  map[string]int64
@@ -46,11 +48,13 @@ type Store struct {
 
 func New(dataDir, mode, chainID, marketsPkg, oraclePkg string) (*Store, error) {
 	s := &Store{
+		dataDir:    dataDir,
 		mode:       mode,
 		chainID:    chainID,
 		marketsPkg: marketsPkg,
 		oraclePkg:  oraclePkg,
 		markets:    make(map[string]*marketRecord),
+		receipts:   make(map[string]AIReceipt),
 		traderVol:  make(map[string]int64),
 		traderCnt:  make(map[string]int64),
 		traderMkts: make(map[string]map[string]bool),
@@ -62,6 +66,9 @@ func New(dataDir, mode, chainID, marketsPkg, oraclePkg string) (*Store, error) {
 		}
 		s.walPath = filepath.Join(dataDir, "events.jsonl")
 		if err := s.replayWAL(); err != nil {
+			return nil, err
+		}
+		if err := s.loadReceipts(); err != nil {
 			return nil, err
 		}
 	}
@@ -852,4 +859,86 @@ func (s *Store) NextDemoMarketID() string {
 	defer s.mu.Unlock()
 	s.demoSeq++
 	return fmt.Sprintf("mkt-%06d", s.demoSeq)
+}
+
+func sanitizeMarketID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) loadReceipts() error {
+	dir := filepath.Join(s.dataDir, "receipts")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return err
+		}
+		var r AIReceipt
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return err
+		}
+		if r.MarketID != "" {
+			s.receipts[r.MarketID] = r
+		}
+	}
+	return nil
+}
+
+// SaveReceipt atomically stores a verifiable Aion AI verdict receipt for marketID.
+func (s *Store) SaveReceipt(r AIReceipt) error {
+	if !sanitizeMarketID(r.MarketID) {
+		return fmt.Errorf("invalid market_id %q", r.MarketID)
+	}
+	if r.TraceRoot == "" || r.Verdict == "" {
+		return fmt.Errorf("receipt requires trace_root and verdict")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dataDir != "" {
+		dir := filepath.Join(s.dataDir, "receipts")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		data, err := json.MarshalIndent(r, "", "  ")
+		if err != nil {
+			return err
+		}
+		tmp := filepath.Join(dir, r.MarketID+".json.tmp")
+		dst := filepath.Join(dir, r.MarketID+".json")
+		if err := os.WriteFile(tmp, data, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			return err
+		}
+	}
+	s.receipts[r.MarketID] = r
+	return nil
+}
+
+// GetReceipt fetches the stored Aion AI verdict receipt for marketID.
+func (s *Store) GetReceipt(marketID string) (AIReceipt, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	r, ok := s.receipts[marketID]
+	return r, ok
 }

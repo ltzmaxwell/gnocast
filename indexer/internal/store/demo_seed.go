@@ -337,6 +337,29 @@ func (s *Store) SeedDemo() error {
 		switch sp.postState {
 		case "PROPOSED":
 			height += 5
+			traceRoot := "9f84c2e1b7a3d9104e22c8ab71f0e3a16d4c91b2e8f0a5c3d7b1e4a9c2f60812"
+			evText := "gnoland-1 chain indexer summary (blocks 2,095,636..2,267,905): 347 new packages deployed (238 realms, 109 libraries) from 82 distinct deployers in the 7 days preceding 2026-12-15 00:00 UTC (>= 300 threshold met)."
+			_ = s.SaveReceipt(AIReceipt{
+				MarketID:          id,
+				ModelID:           "Qwen3-0.6B-Instruct-Q8_0",
+				ModelHash:         "qwen3-0.6b-q8_0:a8c4e12f9b037d61",
+				ExecSpec:          "AION-DET-Q8-V1-LINUX-X86_64",
+				PromptHash:        "sha256:6b21e8f9a40c3d15e7a2b94c10f8d3e6",
+				Verdict:           "YES",
+				YesScore:          9420,
+				NoScore:           510,
+				ConfidenceBps:     9420,
+				InjectionDetected: 0,
+				TraceRoot:         traceRoot,
+				LogitsHash:        "sha256:41f0b8c9d2e7a314",
+				WorkerPub:         "ed25519:a10f9c2e8b4d7160a3e5c9f1b2d8047e",
+				SigHex:            "sig:8e4c19a2f7b0d531c6e8a940b1d2f3c4e5a6b7c8d9e0f1a2b3c4d5e6f708192a",
+				EvidenceSource:    "https://gnoscan.io/packages?window=7d",
+				EvidenceText:      evText,
+				EvidenceSHA256:    "sha256:c3f8a19d4e72b6058a1c3e9f2d4b7081",
+				FetchedAt:         now - 6*3600 - 15,
+				ReverifyCmd:       fmt.Sprintf(`./bin/aion-judge-worker --dir models --model Qwen3-0.6B-Q8_0.gguf --once --question %q --rubric %q --evidence %q`, sp.question, sp.rubric, evText),
+			})
 			_ = s.Ingest(ChainEvent{
 				Height:    height,
 				TxHash:    fmt.Sprintf("0xDEMO_PROP_%02d", idx+1),
@@ -348,8 +371,8 @@ func (s *Store) SeedDemo() error {
 					"proposer":           DemoTraderAlice,
 					"outcome":            "YES",
 					"bond":               strconv.FormatInt(bond, 10),
-					"evidence_url":       "https://gnoscan.io/packages?window=7d",
-					"evidence_hash":      "sha256:9f84c2e1b7a3d910",
+					"evidence_url":       "/api/receipts/" + id,
+					"evidence_hash":      "aion:Qwen3-0.6B-Instruct-Q8_0:" + traceRoot,
 					"challenge_deadline": strconv.FormatInt(now+18*3600, 10),
 				},
 			})

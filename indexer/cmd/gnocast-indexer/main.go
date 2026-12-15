@@ -24,6 +24,7 @@ func main() {
 	startHeight := flag.Int64("start-height", 1, "Initial block height to index")
 	demo := flag.Bool("demo", false, "Run in interactive demo mode with seeded gnoland-1 markets")
 	staticDir := flag.String("static", "", "Optional directory of built web/dist assets to serve")
+	receiptToken := flag.String("receipt-token", "", "Optional Bearer token required for POST /api/receipts/{id}")
 	flag.Parse()
 
 	mode := "rpc"
@@ -54,7 +55,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           api.NewServerWithStatic(st, *demo, *staticDir),
+		Handler:           api.NewServerWithOptions(st, *demo, *staticDir, *receiptToken),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

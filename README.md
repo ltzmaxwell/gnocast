@@ -6,7 +6,8 @@
 - **Exact 128-bit Complete-Set FPMM** (`p/ltzmaxwell/gnocast/fpmm`) — instant YES/NO share trading, early exit via `Sell`, zero-fee `Split`/`Merge`, O(1) LP fee accounting, zero floating point, and strict 1:1 `ugnot` vault solvency verified over 10,000 randomized fuzz steps.
 - **UMA-Style Optimistic Bond Oracle** (`r/ltzmaxwell/gnocast/oracle`) — permissionless bonded proposals, 24h challenge window, multi-sig Arbiter Council dispute escalation (80/20 loser slashing), and a 7-day permissionless `ExpireToInvalid` liveness failsafe so funds can never be trapped.
 - **Zero-Dependency Go Event Indexer** (`indexer/`) — syncs Tendermint2 `/block_results` `GnoEvent`s into an atomic WAL + in-memory projection, serving millisecond REST + SSE real-time price curves, portfolio PnL, leaderboards, and exact FPMM quotes.
-- **Polymarket-Caliber Web UI** (`web/`) — React + TypeScript + Tailwind CSS + **Adena Wallet** (`/vm.m_call`) + interactive SVG probability charts + live solvency inspector + instant Demo Mode.
+- **Polymarket-Caliber Web UI** (`web/`) — React + TypeScript + Tailwind CSS + **Adena Wallet** (`/vm.m_call`) + interactive SVG probability charts + live solvency inspector + Aion Verifiable AI Receipt panel + instant Demo Mode.
+- **Optional Aion Verifiable AI Proposer Bot** (`judge-bot/`) — fail-closed bridge connecting `ltzmaxwell/aion`'s deterministic `aion-judge-worker` (Qwen3-0.6B-Q8_0, 28-layer Merkle `trace_root`) to `r/ltzmaxwell/gnocast/oracle` as a bonded optimistic proposer (zero contract changes, zero blind AI trust: enforces prompt-injection rejection, confidence gate, bond cap, daily budget cap, and 24h human/council challenge slashing).
 
 ---
 
@@ -18,7 +19,8 @@ gnocast/
 │   ├── p/ltzmaxwell/gnocast/fpmm/     # Pure 128-bit exact FPMM math & 10k-step conservation fuzzer
 │   ├── r/ltzmaxwell/gnocast/oracle/   # Optimistic bond oracle, multi-sig Arbiter Council, 7d failsafe
 │   └── r/ltzmaxwell/gnocast/markets/  # Multi-market GNOT vault, Buy/Sell/LP/Redeem, Render()
-├── indexer/                           # Zero-dep Go Tendermint2 RPC event indexer + REST/SSE API
+├── indexer/                           # Zero-dep Go Tendermint2 RPC event indexer + REST/SSE + Receipt API
+├── judge-bot/                         # Optional fail-closed Aion AI Judge Proposer Bot (zero external deps)
 ├── web/                               # Vite + React + TypeScript + Tailwind + Adena Wallet UI
 └── scripts/                           # Test runner, local dev launcher, Onyx/mainnet deployment
 ```
