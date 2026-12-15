@@ -95,12 +95,12 @@ type BuyQuote struct {
 
 // SellQuote describes the exact outcome of selling outcome shares back to the pool.
 type SellQuote struct {
-	SharesIn          int64
-	GrossCollateral   int64
-	Fee               int64
-	NetCollateralOut  int64
-	NewYesReserve     int64
-	NewNoReserve      int64
+	SharesIn         int64
+	GrossCollateral  int64
+	Fee              int64
+	NetCollateralOut int64
+	NewYesReserve    int64
+	NewNoReserve     int64
 }
 
 // AddLiquidityQuote describes LP shares minted and any surplus outcome shares returned.
@@ -117,14 +117,14 @@ type AddLiquidityQuote struct {
 
 // RemoveLiquidityQuote describes collateral merged and unpaired shares returned on LP exit.
 type RemoveLiquidityQuote struct {
-	LPBurned        int64
-	PoolYesOut      int64
-	PoolNoOut       int64
-	CollateralOut   int64 // Merged complete sets returned directly as collateral
-	UnpairedYesOut  int64
-	UnpairedNoOut   int64
-	NewYesReserve   int64
-	NewNoReserve    int64
+	LPBurned       int64
+	PoolYesOut     int64
+	PoolNoOut      int64
+	CollateralOut  int64 // Merged complete sets returned directly as collateral
+	UnpairedYesOut int64
+	UnpairedNoOut  int64
+	NewYesReserve  int64
+	NewNoReserve   int64
 }
 
 // NewPool initializes a new FPMM pool with seed collateral and initial YES probability

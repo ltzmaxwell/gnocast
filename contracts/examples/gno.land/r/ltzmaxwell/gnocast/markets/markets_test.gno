@@ -132,6 +132,7 @@ func TestFullMarketLifecycleBuySellLPRedeem(cur realm, t *testing.T) {
 
 	// 8. Admin pauses markets: Redeem and RemoveLiquidity MUST STILL WORK!
 	testing.SetRealm(testing.NewUserRealm(DefaultOwnerAddr))
+	testing.SetOriginSend(chain.Coins{})
 	Pause(cross(cur))
 	uassert.True(t, IsPaused())
 
@@ -139,9 +140,12 @@ func TestFullMarketLifecycleBuySellLPRedeem(cur realm, t *testing.T) {
 	bobY, _, _, _ := GetPosition(id, bob)
 	bobBeforeRedeem := ro.GetCoin(bob, "ugnot")
 	testing.SetRealm(testing.NewUserRealm(bob))
+	testing.SetOriginSend(chain.Coins{})
 	bobPayout := Redeem(cross(cur), id)
 	uassert.Equal(t, bobY, bobPayout)
 	uassert.Equal(t, bobBeforeRedeem+bobY, ro.GetCoin(bob, "ugnot"))
+	// Empty position must be pruned to reclaim storage deposit!
+	uassert.False(t, mustMarket(id).Positions.Has(bob.String()))
 
 	// Double-redeem fails cleanly.
 	uassert.AbortsWithMessage(t, cur, "markets: no shares to redeem", func() {
@@ -153,12 +157,14 @@ func TestFullMarketLifecycleBuySellLPRedeem(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(carol))
 	carolPayout := Redeem(cross(cur), id)
 	uassert.Equal(t, carolY, carolPayout)
+	uassert.False(t, mustMarket(id).Positions.Has(carol.String()))
 
 	// Alice and LP2 remove 100% liquidity (auto-redeeming unpaired shares + remaining fees) even while paused!
 	_, _, aliceLP, _ := GetPosition(id, alice)
 	testing.SetRealm(testing.NewUserRealm(alice))
 	aliceLPOut := RemoveLiquidity(cross(cur), id, aliceLP)
 	uassert.True(t, aliceLPOut > 0)
+	uassert.False(t, mustMarket(id).Positions.Has(alice.String()))
 
 	lp2Y, _, lp2Shares, _ := GetPosition(id, lp2)
 	testing.SetRealm(testing.NewUserRealm(lp2))
@@ -169,6 +175,7 @@ func TestFullMarketLifecycleBuySellLPRedeem(cur realm, t *testing.T) {
 		lp2Redeem := Redeem(cross(cur), id)
 		uassert.Equal(t, lp2Y, lp2Redeem)
 	}
+	uassert.False(t, mustMarket(id).Positions.Has(lp2.String()))
 
 	// Verify exact zero remaining collateral AND exact zero leftover ugnot on the realm!
 	ok, finalCol, _, _ := CheckSolvency(id)
@@ -177,13 +184,16 @@ func TestFullMarketLifecycleBuySellLPRedeem(cur realm, t *testing.T) {
 	// Note: 0..1 ugnot rounding dust from fee accumulator division may remain in LPFeePool.
 	uassert.True(t, ro.GetCoin(mktAddr, "ugnot") <= 10)
 
-	// Unpause for subsequent tests and check Render output.
+	// Unpause for subsequent tests and check Render output (SVG + $help links).
 	testing.SetRealm(testing.NewUserRealm(DefaultOwnerAddr))
+	testing.SetOriginSend(chain.Coins{})
 	Unpause(cross(cur))
 
 	page := Render(id)
 	uassert.True(t, strings.Contains(page, "RESOLVED (YES)"))
 	uassert.True(t, strings.Contains(page, "`PASS`"))
+	uassert.True(t, strings.Contains(page, "data:image/svg+xml;base64,"))
+	uassert.True(t, strings.Contains(page, "$help&func=Redeem"))
 }
 
 func TestInvalidOutcomeProRata5050Redemption(cur realm, t *testing.T) {
@@ -264,14 +274,51 @@ func TestAdversarialSecurityBoundaries(cur realm, t *testing.T) {
 
 	// Pause blocks Buy and Sell.
 	testing.SetRealm(testing.NewUserRealm(DefaultOwnerAddr))
+	testing.SetOriginSend(chain.Coins{})
 	Pause(cross(cur))
 	testing.SetRealm(testing.NewUserRealm(bob))
 	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 5_000_000}})
 	uassert.AbortsWithMessage(t, cur, "markets: paused", func() {
 		Buy(cross(cur), id, "YES", 1)
 	})
+	// Non-payable Unpause rejects accidental attached coins!
 	testing.SetRealm(testing.NewUserRealm(DefaultOwnerAddr))
+	uassert.AbortsWithMessage(t, cur, "markets: non-payable call refuses attached coins", func() {
+		Unpause(cross(cur))
+	})
+	testing.SetOriginSend(chain.Coins{})
 	Unpause(cross(cur))
+
+	// Non-payable Sell rejects accidental attached coins!
+	testing.SetRealm(testing.NewUserRealm(bob))
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 1_000}})
+	uassert.AbortsWithMessage(t, cur, "markets: non-payable call refuses attached coins", func() {
+		Sell(cross(cur), id, "YES", 10, 1)
+	})
+
+	// Markdown / <gno-button> injection payloads are sanitized in Render().
+	testing.IssueCoins(mktAddr, chain.Coins{{Denom: "ugnot", Amount: seed}})
+	testing.SetRealm(testing.NewUserRealm(alice))
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: seed}})
+	injID := CreateMarket(
+		cross(cur),
+		"Will <gno-button>Drain</gno-button> | [phish](https://evil.example) work?",
+		"Check [evil](javascript:alert(1))\n<script>alert(1)</script>",
+		"Cat|Fake",
+		now+300,
+		5000,
+		100,
+		10_000_000,
+		120,
+	)
+	homeInj := Render("")
+	uassert.True(t, strings.Contains(homeInj, `\<gno`))
+	uassert.True(t, strings.Contains(homeInj, `\[phish\]`))
+	uassert.True(t, strings.Contains(homeInj, `Cat\|Fake`))
+	detailInj := Render(injID)
+	uassert.True(t, strings.Contains(detailInj, `\<gno`))
+	uassert.True(t, strings.Contains(detailInj, `\<script>`))
+	uassert.True(t, strings.Contains(detailInj, "$help&func=Buy"))
 
 	// Trading blocked after closeTime.
 	advanceTime(350)

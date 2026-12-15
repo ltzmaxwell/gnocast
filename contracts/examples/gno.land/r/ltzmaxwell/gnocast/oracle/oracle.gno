@@ -2,8 +2,11 @@
 // arbiter dispute escalation and a 7-day liveness failsafe for GnoCast markets.
 //
 // Security properties:
+//   - Every crossing entrypoint enforces cur.IsCurrent() to block forged/stale realm handles.
+//   - Admin and Arbiter Council actions reject session keys via runtime.GetSessionInfo()
+//     while scoped session keys may still submit bonded optimistic proposals/disputes.
 //   - Payable calls enforce runtime.AssertOriginCall() + cur.Previous().IsUserCall()
-//     and exact single-denom ugnot bond payment.
+//     and exact single-denom ugnot bond payment; non-payable calls refuse attached coins.
 //   - Banker instances are never persisted across transactions.
 //   - Checks-Effects-Interactions is enforced before every SendCoins payout.
 //   - activeBonds and feePool are accounted separately so admin withdrawals can
@@ -88,12 +91,12 @@ type Case struct {
 	ProposedAt        int64
 	ChallengeDeadline int64
 
-	Challenger       address
-	CounterOutcome   uint8
-	CounterEvidence  string
-	CounterHash      string
-	DisputedAt       int64
-	DisputeDeadline  int64
+	Challenger      address
+	CounterOutcome  uint8
+	CounterEvidence string
+	CounterHash     string
+	DisputedAt      int64
+	DisputeDeadline int64
 
 	// Arbiter council votes for disputed cases: addr -> uint8 outcome
 	ArbiterVotes *avl.Tree
@@ -171,11 +174,34 @@ func parseOutcome(s string) uint8 {
 	}
 }
 
+func assertCurrent(cur realm) {
+	if !cur.IsCurrent() {
+		panic("oracle: stale or forged realm handle")
+	}
+}
+
+func assertNotSessionKey() {
+	_, _, _, isSession := runtime.GetSessionInfo()
+	if isSession {
+		panic("oracle: session keys cannot perform admin or arbiter actions")
+	}
+}
+
+func assertNoCoins(cur realm) {
+	if cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0 {
+		panic("oracle: non-payable call refuses attached coins")
+	}
+}
+
 func assertAdmin(cur realm) {
+	assertCurrent(cur)
+	assertNotSessionKey()
+	assertNoCoins(cur)
 	owner.AssertOwnedBy(cur.Previous().Address())
 }
 
 func assertExactBondPayment(cur realm, expected int64) address {
+	assertCurrent(cur)
 	prev := cur.Previous()
 	if !prev.IsUserCall() {
 		panic("oracle: payable calls must come directly from an EOA")
@@ -229,6 +255,9 @@ func SetArbiterQuorum(cur realm, q int) {
 
 // TransferOwnership transfers admin rights to newOwner (admin only).
 func TransferOwnership(cur realm, newOwner address) {
+	assertCurrent(cur)
+	assertNotSessionKey()
+	assertNoCoins(cur)
 	if err := owner.TransferOwnership(0, cur, newOwner); err != nil {
 		panic(err.Error())
 	}
@@ -245,10 +274,15 @@ func RegisterMarket(
 	question string,
 	rubric string,
 ) {
+	assertCurrent(cur)
 	prev := cur.Previous()
 	isMarketsRealm := prev.IsCode() && !prev.IsEphemeral() && prev.PkgPath() == marketsPkgPath
-	if !isMarketsRealm && !owner.OwnedBy(prev.Address()) {
-		panic("oracle: unauthorized caller for RegisterMarket")
+	if !isMarketsRealm {
+		assertNotSessionKey()
+		assertNoCoins(cur)
+		if !owner.OwnedBy(prev.Address()) {
+			panic("oracle: unauthorized caller for RegisterMarket")
+		}
 	}
 	marketID = strings.TrimSpace(marketID)
 	if marketID == "" {
@@ -295,6 +329,7 @@ func RegisterMarket(
 
 // ProposeOutcome submits an optimistic outcome after closeTime, locking the exact bond.
 func ProposeOutcome(cur realm, marketID string, outcomeStr string, evidenceURL string, evidenceHash string) {
+	assertCurrent(cur)
 	c := mustCase(marketID)
 	if c.Status != StatusWaiting {
 		panic("oracle: case is not awaiting proposal")
@@ -339,6 +374,7 @@ func ProposeOutcome(cur realm, marketID string, outcomeStr string, evidenceURL s
 
 // DisputeOutcome challenges a proposed outcome within the challenge window by locking a matching bond.
 func DisputeOutcome(cur realm, marketID string, counterOutcomeStr string, counterEvidence string, counterHash string) {
+	assertCurrent(cur)
 	c := mustCase(marketID)
 	if c.Status != StatusProposed {
 		panic("oracle: case is not in PROPOSED state")
@@ -388,6 +424,8 @@ func DisputeOutcome(cur realm, marketID string, counterOutcomeStr string, counte
 
 // Finalize settles an unchallenged proposal once challengeDeadline has passed and refunds the proposer bond.
 func Finalize(cur realm, marketID string) uint8 {
+	assertCurrent(cur)
+	assertNoCoins(cur)
 	c := mustCase(marketID)
 	if c.Status != StatusProposed {
 		panic("oracle: case is not in PROPOSED state")
@@ -425,6 +463,9 @@ func Finalize(cur realm, marketID string) uint8 {
 // VoteDispute lets an Arbiter Council member vote on a disputed case.
 // Once any outcome reaches arbiterQuorum, the case resolves immediately and bonds settle.
 func VoteDispute(cur realm, marketID string, outcomeStr string, rulingNote string) uint8 {
+	assertCurrent(cur)
+	assertNotSessionKey()
+	assertNoCoins(cur)
 	c := mustCase(marketID)
 	if c.Status != StatusDisputed {
 		panic("oracle: case is not in DISPUTED state")
@@ -475,7 +516,7 @@ func VoteDispute(cur realm, marketID string, outcomeStr string, rulingNote strin
 	now := time.Now().Unix()
 	totalLocked := c.BondAmount * 2
 
-	// Effects first before any SendCoins.
+	// Effects strictly before minting banker or calling SendCoins.
 	c.Status = StatusResolved
 	c.FinalOutcome = winning
 	c.ResolvedAt = now
@@ -483,25 +524,28 @@ func VoteDispute(cur realm, marketID string, outcomeStr string, rulingNote strin
 	c.BondSettled = true
 	activeBonds -= totalLocked
 
-	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
-	selfAddr := cur.Address()
-
+	var winner address
+	var winnerPayout int64
 	switch {
 	case winning == c.ProposedOutcome:
 		c.SlashedParty = c.Challenger
 		bonus := (c.BondAmount * WinnerSlashShareBps) / bpsScale
-		fee := c.BondAmount - bonus
-		feePool += fee
-		b.SendCoins(selfAddr, c.Proposer, chain.Coins{{Denom: "ugnot", Amount: c.BondAmount + bonus}})
-
+		feePool += c.BondAmount - bonus
+		winner = c.Proposer
+		winnerPayout = c.BondAmount + bonus
 	case winning == c.CounterOutcome:
 		c.SlashedParty = c.Proposer
 		bonus := (c.BondAmount * WinnerSlashShareBps) / bpsScale
-		fee := c.BondAmount - bonus
-		feePool += fee
-		b.SendCoins(selfAddr, c.Challenger, chain.Coins{{Denom: "ugnot", Amount: c.BondAmount + bonus}})
+		feePool += c.BondAmount - bonus
+		winner = c.Challenger
+		winnerPayout = c.BondAmount + bonus
+	}
 
-	default:
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	selfAddr := cur.Address()
+	if winner != "" {
+		b.SendCoins(selfAddr, winner, chain.Coins{{Denom: "ugnot", Amount: winnerPayout}})
+	} else {
 		// Third outcome (e.g. proposer=YES, challenger=NO, arbiters=INVALID): refund both bonds.
 		b.SendCoins(selfAddr, c.Proposer, chain.Coins{{Denom: "ugnot", Amount: c.BondAmount}})
 		b.SendCoins(selfAddr, c.Challenger, chain.Coins{{Denom: "ugnot", Amount: c.BondAmount}})
@@ -521,6 +565,8 @@ func VoteDispute(cur realm, marketID string, outcomeStr string, rulingNote strin
 // ExpireToInvalid is a permissionless liveness failsafe: if arbiters fail to resolve
 // a dispute within 7 days, both bonds are refunded and the market settles to INVALID (50/50 redeem).
 func ExpireToInvalid(cur realm, marketID string) uint8 {
+	assertCurrent(cur)
+	assertNoCoins(cur)
 	c := mustCase(marketID)
 	if c.Status != StatusDisputed {
 		panic("oracle: case is not in DISPUTED state")

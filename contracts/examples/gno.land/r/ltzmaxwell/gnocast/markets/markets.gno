@@ -5,8 +5,11 @@
 // oracle (gno.land/r/ltzmaxwell/gnocast/oracle).
 //
 // Security guarantees:
+//   - Every crossing entrypoint enforces cur.IsCurrent() to block forged/stale realm handles.
+//   - Admin actions reject session keys via runtime.GetSessionInfo().
 //   - All payable calls require runtime.AssertOriginCall() + cur.Previous().IsUserCall()
-//     and exact single-denom ugnot payment.
+//     and exact single-denom ugnot payment; non-payable calls refuse attached coins.
+//   - Empty positions are pruned on exit so users reclaim storage deposits.
 //   - Bankers are minted locally and never persisted in realm state.
 //   - Checks-Effects-Interactions is enforced before every SendCoins payout.
 //   - Emergency Pause never blocks RemoveLiquidity, Merge, ClaimFees, or Redeem.
@@ -102,7 +105,27 @@ func parseSide(s string) fpmm.Side {
 	}
 }
 
+func assertCurrent(cur realm) {
+	if !cur.IsCurrent() {
+		panic("markets: stale or forged realm handle")
+	}
+}
+
+func assertNotSessionKey() {
+	_, _, _, isSession := runtime.GetSessionInfo()
+	if isSession {
+		panic("markets: session keys cannot perform admin actions")
+	}
+}
+
+func assertNoCoins(cur realm) {
+	if cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0 {
+		panic("markets: non-payable call refuses attached coins")
+	}
+}
+
 func requireExactUgnotOrigin(cur realm) (address, int64) {
+	assertCurrent(cur)
 	prev := cur.Previous()
 	if !prev.IsUserCall() {
 		panic("markets: payable calls must come directly from an EOA")
@@ -112,6 +135,18 @@ func requireExactUgnotOrigin(cur realm) (address, int64) {
 		panic("markets: must attach single positive ugnot coin payment")
 	}
 	return prev.Address(), sent[0].Amount
+}
+
+func pruneEmptyPos(m *Market, addr address) {
+	key := addr.String()
+	v := m.Positions.Get(key)
+	if v == nil {
+		return
+	}
+	pos := v.(*Position)
+	if pos.YesShares == 0 && pos.NoShares == 0 && pos.LPShares == 0 && pos.PendingFees == 0 {
+		m.Positions.Remove(key)
+	}
 }
 
 func getOrCreatePos(m *Market, addr address) *Position {
@@ -160,6 +195,9 @@ func syncResolutionIfReady(m *Market) bool {
 // Pause halts new market creation, trading, and LP additions.
 // It NEVER blocks RemoveLiquidity, ClaimFees, Merge, SyncResolution, or Redeem.
 func Pause(cur realm) {
+	assertCurrent(cur)
+	assertNotSessionKey()
+	assertNoCoins(cur)
 	owner.AssertOwnedBy(cur.Previous().Address())
 	paused = true
 	chain.Emit("MarketsPaused", "by", cur.Previous().Address().String())
@@ -167,6 +205,9 @@ func Pause(cur realm) {
 
 // Unpause resumes normal market operations (admin only).
 func Unpause(cur realm) {
+	assertCurrent(cur)
+	assertNotSessionKey()
+	assertNoCoins(cur)
 	owner.AssertOwnedBy(cur.Previous().Address())
 	paused = false
 	chain.Emit("MarketsUnpaused", "by", cur.Previous().Address().String())
@@ -179,6 +220,9 @@ func IsPaused() bool {
 
 // TransferOwnership transfers admin rights to newOwner (admin only).
 func TransferOwnership(cur realm, newOwner address) {
+	assertCurrent(cur)
+	assertNotSessionKey()
+	assertNoCoins(cur)
 	if err := owner.TransferOwnership(0, cur, newOwner); err != nil {
 		panic(err.Error())
 	}
@@ -197,6 +241,7 @@ func CreateMarket(
 	bondAmount int64,
 	challengeWindow int64,
 ) string {
+	assertCurrent(cur)
 	if paused {
 		panic("markets: paused")
 	}
@@ -294,6 +339,7 @@ func CreateMarket(
 
 // Buy purchases YES or NO shares using attached ugnot with slippage protection (minSharesOut).
 func Buy(cur realm, marketID string, sideStr string, minSharesOut int64) int64 {
+	assertCurrent(cur)
 	if paused {
 		panic("markets: paused")
 	}
@@ -351,6 +397,8 @@ func Buy(cur realm, marketID string, sideStr string, minSharesOut int64) int64 {
 // Sell sells sharesIn YES or NO shares back to the AMM pool for instant early exit,
 // enforcing minCollateralOut slippage protection.
 func Sell(cur realm, marketID string, sideStr string, sharesIn int64, minCollateralOut int64) int64 {
+	assertCurrent(cur)
+	assertNoCoins(cur)
 	if paused {
 		panic("markets: paused")
 	}
@@ -395,6 +443,7 @@ func Sell(cur realm, marketID string, sideStr string, sharesIn int64, minCollate
 	m.TradeCount++
 	totalCollateral -= q.GrossCollateral
 	totalLPFees += q.Fee
+	pruneEmptyPos(m, trader)
 
 	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
 	b.SendCoins(cur.Address(), trader, chain.Coins{{Denom: "ugnot", Amount: q.NetCollateralOut}})
@@ -419,6 +468,7 @@ func Sell(cur realm, marketID string, sideStr string, sharesIn int64, minCollate
 
 // AddLiquidity adds attached ugnot proportionally to the pool and mints LP shares.
 func AddLiquidity(cur realm, marketID string, minLPMinted int64) int64 {
+	assertCurrent(cur)
 	if paused {
 		panic("markets: paused")
 	}
@@ -472,6 +522,8 @@ func AddLiquidity(cur realm, marketID string, minLPMinted int64) int64 {
 // and either credits unpaired outcome shares (if open) or auto-redeems them (if resolved).
 // Never blocked by Pause.
 func RemoveLiquidity(cur realm, marketID string, lpShares int64) int64 {
+	assertCurrent(cur)
+	assertNoCoins(cur)
 	m := mustMarket(marketID)
 	syncResolutionIfReady(m)
 
@@ -528,6 +580,7 @@ func RemoveLiquidity(cur realm, marketID string, lpShares int64) int64 {
 	}
 
 	totalOut := q.CollateralOut + extraPayout + feesOut
+	pruneEmptyPos(m, lp)
 	if totalOut > 0 {
 		b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
 		b.SendCoins(cur.Address(), lp, chain.Coins{{Denom: "ugnot", Amount: totalOut}})
@@ -550,6 +603,8 @@ func RemoveLiquidity(cur realm, marketID string, lpShares int64) int64 {
 // ClaimFees withdraws accumulated LP fees for the caller without removing liquidity.
 // Never blocked by Pause.
 func ClaimFees(cur realm, marketID string) int64 {
+	assertCurrent(cur)
+	assertNoCoins(cur)
 	m := mustMarket(marketID)
 	lp := cur.Previous().Address()
 	pos := getOrCreatePos(m, lp)
@@ -565,6 +620,7 @@ func ClaimFees(cur realm, marketID string) int64 {
 	}
 	pos.PendingFees = 0
 	totalLPFees -= feesOut
+	pruneEmptyPos(m, lp)
 
 	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
 	b.SendCoins(cur.Address(), lp, chain.Coins{{Denom: "ugnot", Amount: feesOut}})
@@ -580,6 +636,7 @@ func ClaimFees(cur realm, marketID string) int64 {
 
 // Split mints 1:1 complete sets (YES + NO) for attached ugnot with zero fee.
 func Split(cur realm, marketID string) int64 {
+	assertCurrent(cur)
 	if paused {
 		panic("markets: paused")
 	}
@@ -611,6 +668,8 @@ func Split(cur realm, marketID string) int64 {
 // Merge burns equal amounts of YES + NO shares to redeem 1:1 ugnot with zero fee.
 // Never blocked by Pause.
 func Merge(cur realm, marketID string, amount int64) int64 {
+	assertCurrent(cur)
+	assertNoCoins(cur)
 	m := mustMarket(marketID)
 	if m.Status != MarketOpen {
 		panic("markets: market already resolved; call Redeem")
@@ -632,6 +691,7 @@ func Merge(cur realm, marketID string, amount int64) int64 {
 	m.TotalUserYes -= amount
 	m.TotalUserNo -= amount
 	totalCollateral -= amount
+	pruneEmptyPos(m, user)
 
 	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
 	b.SendCoins(cur.Address(), user, chain.Coins{{Denom: "ugnot", Amount: amount}})
@@ -642,6 +702,8 @@ func Merge(cur realm, marketID string, amount int64) int64 {
 
 // SyncResolution pulls a finalized outcome from the oracle realm into the market.
 func SyncResolution(cur realm, marketID string) uint8 {
+	assertCurrent(cur)
+	assertNoCoins(cur)
 	m := mustMarket(marketID)
 	syncResolutionIfReady(m)
 	return m.FinalOutcome
@@ -650,6 +712,8 @@ func SyncResolution(cur realm, marketID string) uint8 {
 // Redeem burns the caller's resolved outcome shares and pays out ugnot.
 // Auto-syncs oracle resolution and is NEVER blocked by Pause.
 func Redeem(cur realm, marketID string) int64 {
+	assertCurrent(cur)
+	assertNoCoins(cur)
 	m := mustMarket(marketID)
 	syncResolutionIfReady(m)
 	if m.Status != MarketResolved {
@@ -681,6 +745,7 @@ func Redeem(cur realm, marketID string) int64 {
 	pos.NoShares = 0
 	m.TotalUserYes -= uY
 	m.TotalUserNo -= uN
+	pruneEmptyPos(m, user)
 
 	if payout > m.Pool.Collateral {
 		payout = m.Pool.Collateral

@@ -199,8 +199,44 @@ func TestOracle7DayLivenessFailsafe(cur realm, t *testing.T) {
 	// After 7 days, anyone triggers ExpireToInvalid -> both bonds refunded & outcome=INVALID!
 	advanceTime(86_400 + 10)
 	testing.SetRealm(testing.NewUserRealm(treasury))
+	testing.SetOriginSend(chain.Coins{})
 	out := ExpireToInvalid(cross(cur), "mkt-expire")
 	uassert.Equal(t, OutcomeInvalid, out)
 	uassert.Equal(t, aliceBefore+bond, ro.GetCoin(alice, "ugnot"))
 	uassert.Equal(t, bobBefore+bond, ro.GetCoin(bob, "ugnot"))
+}
+
+func TestOracleRejectsCoinsOnNonPayableAndSanitizesRender(cur realm, t *testing.T) {
+	now := time.Now().Unix()
+	bond := int64(10_000_000)
+
+	// Non-payable admin call rejects accidental attached coins.
+	testing.SetRealm(testing.NewUserRealm(DefaultOwnerAddr))
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 1_000}})
+	uassert.AbortsWithMessage(t, cur, "oracle: non-payable call refuses attached coins", func() {
+		AddArbiter(cross(cur), treasury)
+	})
+
+	// Register a market with markdown/HTML injection attempts and verify sanitized Render().
+	testing.SetOriginSend(chain.Coins{})
+	RegisterMarket(
+		cross(cur),
+		"mkt-inject",
+		now+60,
+		bond,
+		3600,
+		"Q | [phish](https://evil.example) <gno-button>Click</gno-button>",
+		"Rule line\n\n<script>alert(1)</script>\n[evil](javascript:alert(1))",
+	)
+	home := Render("")
+	uassert.True(t, strings.Contains(home, `\<gno`))
+	uassert.True(t, strings.Contains(home, `\[phish\]`))
+
+	detail := Render("case/mkt-inject")
+	uassert.True(t, strings.Contains(detail, `\<gno`))
+	uassert.True(t, strings.Contains(detail, `\<script>`))
+
+	// 404 path wraps embedded backticks safely inside an inline code span.
+	notFound := Render("case/`[evil](https://evil.example)`")
+	uassert.True(t, strings.Contains(notFound, "``"))
 }

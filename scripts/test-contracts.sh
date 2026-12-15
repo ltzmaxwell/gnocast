@@ -33,6 +33,8 @@ PKGS=(
 for rel in "${PKGS[@]}"; do
   dir="$TMP_ROOT/$rel"
   if [ -f "$dir/gnomod.toml" ]; then
+    echo "==> gno lint $rel"
+    (cd "$dir" && gno lint -root-dir "$TMP_ROOT" .)
     echo "==> gno test $rel"
     (cd "$dir" && gno test -v -root-dir "$TMP_ROOT" .)
   fi
