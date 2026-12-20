@@ -61,3 +61,9 @@ DRY_RUN=1 KEY_NAME=maxwell CHAIN_ID=onyx-1 REMOTE=https://rpc.onyx.gno.land:443 
 # Live deploy (dependency order: fpmm -> oracle -> markets)
 KEY_NAME=maxwell CHAIN_ID=gnoland-1 REMOTE=https://rpc.gno.land:443 ./scripts/deploy-contracts.sh
 ```
+
+---
+
+## License
+
+Built on [**gno.land**](https://gno.land) · Licensed under the **GNO Network General Public License (GNGL), Version 6 (or later)**, including the **gno.land Strong Attribution** terms — see [`LICENSE.md`](LICENSE.md).

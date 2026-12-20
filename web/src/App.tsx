@@ -293,7 +293,18 @@ export function App() {
       {/* Footer */}
       <footer className="border-t border-slate-800/70 py-5 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2">
-          <span>GnoCast · Native Prediction Markets on gno.land (`r/ltzmaxwell/gnocast`)</span>
+          <span>
+            GnoCast · Built on{' '}
+            <a
+              href="https://gno.land"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-300 underline hover:text-white"
+            >
+              gno.land
+            </a>{' '}
+            (<code>r/ltzmaxwell/gnocast</code>)
+          </span>
           <span className="font-mono">128-bit Complete-Set FPMM · Optimistic Bond Oracle · 1:1 GNOT Backed</span>
         </div>
       </footer>
